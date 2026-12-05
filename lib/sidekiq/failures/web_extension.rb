@@ -92,6 +92,10 @@ module Sidekiq
           @count = (count_param || 25).to_i
 
           (@current_page, @total_size, @failures) = page(LIST_KEY, page_param, @count, :reverse => true)
+          if @failures.empty? && @total_size > 0 && @count > 0
+            last_page = (@total_size - 1) / @count + 1
+            redirect "#{root_path}failures?page=#{last_page}&count=#{@count}"
+          end
           @failures = @failures.map {|msg, score| Sidekiq::SortedEntry.new(nil, score, msg) }
 
           render(:erb, File.read(failures_view_path))

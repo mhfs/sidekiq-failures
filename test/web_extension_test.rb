@@ -38,6 +38,44 @@ module Sidekiq
       _(last_response.body).must_match(/Reset Counter/)
     end
 
+    it 'returns to the last available page after deleting the final page' do
+      failures = 5.times.map do |index|
+        stub(:failure_score, 1700000000.25 + index) { create_sample_failure }
+      end
+      oldest_failure = failures.first
+
+      get '/failures', :page => 3, :count => 2
+      _(last_response.status).must_equal 200
+      _(last_response.body).must_include build_param_key(oldest_failure)
+
+      header 'Referer', 'http://example.org/failures?page=3&count=2'
+      post '/failures', {
+        authenticity_token: TOKEN,
+        :key => [build_param_key(oldest_failure)],
+        :delete => 'Delete'
+      }
+      _(last_response.status).must_equal 302
+      _(Rack::Utils.parse_query(URI.parse(last_response.location).query)).must_equal('page' => '3', 'count' => '2')
+      follow_redirect!
+
+      _(last_response.status).must_equal 302
+      _(URI.parse(last_response.location).path).must_equal '/failures'
+      _(Rack::Utils.parse_query(URI.parse(last_response.location).query)).must_equal('page' => '2', 'count' => '2')
+      follow_redirect!
+
+      _(last_response.status).must_equal 200
+      _(last_response.body).must_include build_param_key(failures[1])
+      _(last_response.body).wont_match(/No failed jobs found/)
+      _(Sidekiq::Failures.count).must_equal 4
+    end
+
+    it 'can display an empty failures list at a stale page number' do
+      get '/failures', :page => 3, :count => 2
+
+      _(last_response.status).must_equal 200
+      _(last_response.body).must_match(/No failed jobs found/)
+    end
+
     describe 'when there are failures' do
       before do
         @failure = create_sample_failure
