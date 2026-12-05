@@ -60,6 +60,12 @@ module Sidekiq
       end
 
       def self.registered(app)
+        # Like Sidekiq's built-in sorted sets, this key is always a zset.
+        # Otherwise an initial empty page can cache its type as "none" forever.
+        if defined?(Sidekiq::Paginator::TYPE_CACHE)
+          Sidekiq::Paginator::TYPE_CACHE[LIST_KEY] = "zset"
+        end
+
         view_path = File.join(File.expand_path("..", __FILE__), "views")
         if legacy_sidekiq?
           failures_view_path = File.join(view_path, "failures_legacy.erb")
@@ -92,6 +98,10 @@ module Sidekiq
           @count = (count_param || 25).to_i
 
           (@current_page, @total_size, @failures) = page(LIST_KEY, page_param, @count, :reverse => true)
+          if @failures.empty? && @total_size > 0 && @count > 0
+            last_page = (@total_size - 1) / @count + 1
+            redirect "#{root_path}failures?page=#{last_page}&count=#{@count}"
+          end
           @failures = @failures.map {|msg, score| Sidekiq::SortedEntry.new(nil, score, msg) }
 
           render(:erb, File.read(failures_view_path))
