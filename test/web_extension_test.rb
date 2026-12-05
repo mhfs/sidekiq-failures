@@ -69,6 +69,29 @@ module Sidekiq
       _(Sidekiq::Failures.count).must_equal 4
     end
 
+    it 'can display new failures after viewing and emptying the list' do
+      3.times do |index|
+        get '/failures'
+        _(last_response.status).must_equal 200
+        _(last_response.body).must_match(/No failed jobs found/)
+
+        failure = stub(:failure_score, 1700000100.25 + index) { create_sample_failure }
+        get '/failures'
+        _(last_response.status).must_equal 200
+        _(last_response.body).must_include build_param_key(failure)
+        _(last_response.body).wont_match(/No failed jobs found/)
+
+        # Submit the rendered token: Sidekiq rotates it after each POST.
+        authenticity_token = last_response.body[/name=['"]authenticity_token['"] value=['"]([^'"]+)['"]/, 1] || TOKEN
+        post '/failures/all/delete', { authenticity_token: authenticity_token }
+        _(last_response.status).must_equal 302
+        follow_redirect!
+        _(last_response.status).must_equal 200
+        _(last_response.body).must_match(/No failed jobs found/)
+        _(Sidekiq::Failures.count).must_equal 0
+      end
+    end
+
     it 'can display an empty failures list at a stale page number' do
       get '/failures', :page => 3, :count => 2
 
@@ -237,6 +260,8 @@ module Sidekiq
 
     describe 'when there is specific failure' do
       describe 'with unescaped data' do
+        # Rack 2 also escapes slashes as &#x2F;; require the same escaped markup
+        # on both Rack generations, while still rejecting the raw HTML below.
         describe 'the index page' do
           before do
             create_sample_failure(args: ['<h1>omg</h1>'], error_message: '<p>wow</p>', error_class: '<script>alert("xss")</script>ArgumentError')
@@ -244,12 +269,12 @@ module Sidekiq
           end
 
           it 'can escape arguments' do
-            _(last_response.body).must_match(/&quot;&lt;h1&gt;omg&lt;\/h1&gt;&quot;/)
+            _(last_response.body).must_match(/&quot;&lt;h1&gt;omg&lt;(?:\/|&#x2F;)h1&gt;&quot;/)
             _(last_response.body).wont_match(/<h1>omg<\/h1>/)
           end
 
           it 'can escape error message' do
-            _(last_response.body).must_match(/&lt;script&gt;alert\(&quot;xss&quot;\)&lt;\/script&gt;ArgumentError: &lt;p&gt;wow&lt;\/p&gt;/)
+            _(last_response.body).must_match(/&lt;script&gt;alert\(&quot;xss&quot;\)&lt;(?:\/|&#x2F;)script&gt;ArgumentError: &lt;p&gt;wow&lt;(?:\/|&#x2F;)p&gt;/)
             _(last_response.body).wont_match(/<script>alert\("xss"\)<\/script>ArgumentError/)
             _(last_response.body).wont_match(/<p>wow<\/p>/)
           end
@@ -267,19 +292,19 @@ module Sidekiq
 
           it 'can escape error class' do
             _(last_response.status).must_equal 200
-            _(last_response.body).must_match(/&lt;script&gt;alert\(&quot;xss&quot;\)&lt;\/script&gt;ArgumentError/)
+            _(last_response.body).must_match(/&lt;script&gt;alert\(&quot;xss&quot;\)&lt;(?:\/|&#x2F;)script&gt;ArgumentError/)
             _(last_response.body).wont_match(/<script>alert\("xss"\)<\/script>ArgumentError/)
           end
 
           it 'can escape error message' do
             _(last_response.status).must_equal 200
-            _(last_response.body).must_match(/&lt;p&gt;wow&lt;\/p&gt;/)
+            _(last_response.body).must_match(/&lt;p&gt;wow&lt;(?:\/|&#x2F;)p&gt;/)
             _(last_response.body).wont_match(/<p>wow<\/p>/)
           end
 
           it 'can escape arguments' do
             _(last_response.status).must_equal 200
-            _(last_response.body).must_match(/&quot;&lt;h1&gt;omg&lt;\/h1&gt;&quot;/)
+            _(last_response.body).must_match(/&quot;&lt;h1&gt;omg&lt;(?:\/|&#x2F;)h1&gt;&quot;/)
             # _(last_response.body).must_match(/&quot;&lt;script&gt;alert\(&quot;xss2&quot;\)&lt;\/script&gt;&quot;/)
             _(last_response.body).wont_match(/<h1>omg<\/h1>/)
             _(last_response.body).wont_match(/<script>alert\("xss2"\)<\/script>/)
