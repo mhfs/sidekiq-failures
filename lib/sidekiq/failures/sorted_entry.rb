@@ -9,22 +9,15 @@ module Sidekiq
       @item.merge!(@item["payload"]) if @item["payload"]
     end
 
+    # Removes this exact entry and pushes it back to its queue. Only the
+    # caller whose ZREM removed the entry pushes it, so concurrent retries
+    # enqueue it once, and other failures with the same score stay put.
     def retry_failure
-      Sidekiq.redis do |conn|
-        # from Redis v6.2.0, zrangebyscore is deprecated and zrange with BYSCORE is used
-        # option byscore is available from redis-rb v4.6.0
-        results = if Gem::Version.new(conn.info["redis_version"].to_s) >= Gem::Version.new('6.2.0') &&
-                     (Gem.loaded_specs['redis'].nil? || Gem.loaded_specs['redis'].version >= Gem::Version.new('4.6.0'))
-                    conn.zrange(Sidekiq::Failures::LIST_KEY, score.to_i, score.to_i, byscore: true)
-                  else
-                    conn.zrangebyscore(Sidekiq::Failures::LIST_KEY, score, score)
-                  end
-        conn.zremrangebyscore(Sidekiq::Failures::LIST_KEY, score, score)
-        results.map do |message|
-          msg = Sidekiq.load_json(message)
-          Sidekiq::Client.push(msg)
-        end
-      end
+      removed = Sidekiq.redis { |conn| conn.zrem(Sidekiq::Failures::LIST_KEY, value) }
+      # redis-rb returns a boolean for a single member, redis-client an integer
+      return [] unless removed == true || removed == 1
+
+      [Sidekiq::Client.push(Sidekiq.load_json(value))]
     end
   end
 end
